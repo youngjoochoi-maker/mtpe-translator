@@ -372,6 +372,7 @@
 
     <div class="savebar">
       <span id="mTarget" class="pill">아직 불러온 세트 없음 — 위에서 골라 [불러오기]</span>
+      <span id="mDirty" class="pill no" style="display:none;" title="바꾼 내용(단계별 모델·프롬프트 등)은 저장해야 번역에 적용됩니다">● 저장 안 됨 — 번역에 아직 적용 안 됨</span>
       <span class="spacer"></span>
       <button class="sec" id="mAddStep">+ 단계 추가</button>
       <button class="sec" id="mSaveOver">현재 버전 덮어쓰기</button>
@@ -928,6 +929,14 @@ setTimeout(refreshTbTplLink, 500);
 $("runBtn").addEventListener("click", async () => {
   const eids = [...document.querySelectorAll("#epList .epchk:checked")].map(c => c.value);
   if (!eids.length) return alert("번역할 회차를 선택하세요.");
+  // 같은 세트를 프롬프트 관리에서 고치고 저장 안 했으면: 번역은 저장된 예전 내용으로 돈다
+  if (mIsDirty() && mState.work === $("workSelect").value && mState.lang === $("langSelect").value
+      && mState.version === $("versionSelect").value) {
+    if (!await uiConfirm(`프롬프트 관리에서 ${mDirtyName()} 을(를) 고친 뒤 아직 저장하지 않았습니다.\n\n`
+        + `이대로 번역하면 저장된 예전 내용(단계별 모델·프롬프트)으로 추출됩니다.\n`
+        + `바꾼 내용을 쓰려면 [취소] 후 프롬프트 관리에서 저장하세요.`,
+        { ok: "저장된 내용으로 번역", cancel: "취소" })) return;
+  }
   const model = currentModel();
   if (!model) return alert("모델을 선택/입력하세요.");
   const _missEnv = requiredKeysForCurrent().filter(e => !KEYSTATUS[e]);
@@ -1083,11 +1092,20 @@ function handleRun(ev) {
 }
 
 /* ===== 탭 전환 ===== */
-document.querySelectorAll(".tab").forEach(t => t.addEventListener("click", () => {
+document.querySelectorAll(".tab").forEach(t => t.addEventListener("click", async () => {
   if(!t.dataset.view) return;
+  const v = t.dataset.view;
+  // 프롬프트 관리에서 고친 내용을 저장하지 않고 번역 탭으로 가면, 번역은 저장된 예전 내용으로 실행된다
+  const from = (document.querySelector(".tab.active") || {}).dataset;
+  if (v === "translate" && from && from.view === "manage" && mIsDirty()) {
+    const go = await uiConfirm(`${mDirtyName()} 을(를) 고친 뒤 아직 저장하지 않았습니다.\n\n`
+      + `번역은 저장된 내용으로 실행되므로, 바꾼 단계별 모델·프롬프트가 적용되지 않습니다.\n`
+      + `적용하려면 [현재 버전 덮어쓰기] 또는 [새 버전으로 저장]을 먼저 누르세요.`,
+      { ok: "저장하지 않고 이동", cancel: "돌아가서 저장" });
+    if (!go) return;
+  }
   document.querySelectorAll(".tab").forEach(x => x.classList.remove("active"));
   t.classList.add("active");
-  const v = t.dataset.view;
   $("view-translate").style.display = v === "translate" ? "grid" : "none";
   $("view-manage").style.display = v === "manage" ? "grid" : "none";
   if (v === "manage") { mPopulateWorks(); populateTuneModels(); populateTuneEpisodes(); }
@@ -1095,6 +1113,21 @@ document.querySelectorAll(".tab").forEach(t => t.addEventListener("click", () =>
 
 /* ===== 프롬프트 관리 ===== */
 let mState = { work:null, lang:null, version:null };
+
+/* 저장 안 된 변경 추적: 불러오기·저장 직후 편집기 상태를 기억해 두고, 지금 상태와 다르면 '저장 안 됨' 표시.
+   (번역 탭·자동화는 저장된 meta.yaml·프롬프트로 실행되므로, 저장 전 변경은 적용되지 않는다) */
+let mSavedSnap = null;
+function mSnap() {
+  return JSON.stringify({ s: $("mSrcLang").value, t: $("mTgtLang").value, n: $("mNotes").value,
+                          h: $("mHouseStyle").value, steps: collectSteps() });
+}
+function mMarkSaved() { mSavedSnap = mState.work ? mSnap() : null; mUpdateDirty(); }
+function mIsDirty() { return !!mState.work && mSavedSnap !== null && mSnap() !== mSavedSnap; }
+function mDirtyName() { return `'${mState.work} / ${mState.lang} / ${mState.version}'`; }
+function mUpdateDirty() { const el = $("mDirty"); if (el) el.style.display = mIsDirty() ? "" : "none"; }
+let _mDirtyTimer = null;
+function mUpdateDirtySoon() { clearTimeout(_mDirtyTimer); _mDirtyTimer = setTimeout(mUpdateDirty, 150); }
+["input", "change"].forEach(ev => $("view-manage").addEventListener(ev, mUpdateDirtySoon));
 
 function mPopulateWorks() {
   const ws = $("mWork");
@@ -1266,6 +1299,7 @@ function collectSteps() {
 function renderSteps(steps) {
   const box = $("mSteps"); box.innerHTML = "";
   steps.forEach((s, i) => box.appendChild(stepCard(s, i)));
+  mUpdateDirty();   // 단계 추가·삭제도 저장 안 된 변경
 }
 
 async function mLoadBundle(work, lang, version) {
@@ -1284,9 +1318,12 @@ async function mLoadBundle(work, lang, version) {
   tuneOutputs = {}; tunePrompts = {}; tuneByEp = {}; tuneCurEp = "";
   populateTuneEpisodes();
   mMsg("", null);
+  mMarkSaved();
 }
-$("mLoad").addEventListener("click", () => {
+$("mLoad").addEventListener("click", async () => {
   if (!$("mWork").value) return;
+  if (mIsDirty() && !await uiConfirm(`${mDirtyName()} 에 저장하지 않은 변경이 있습니다.\n다른 세트를 불러오면 이 변경은 사라집니다.`,
+      { ok: "저장하지 않고 불러오기", cancel: "취소" })) return;
   mLoadBundle($("mWork").value, $("mLang").value, $("mVersion").value);
 });
 $("mDelVer").addEventListener("click", async () => {
@@ -1299,7 +1336,7 @@ $("mDelVer").addEventListener("click", async () => {
   toast(`${version} 버전 삭제됨`);
   // 편집 중이던 버전을 삭제했으면 편집기 비우기
   if (mState.work === work && mState.lang === lang && mState.version === version) {
-    $("mSteps").innerHTML = ""; mState = { work:null, lang:null, version:null };
+    $("mSteps").innerHTML = ""; mState = { work:null, lang:null, version:null }; mMarkSaved();
     $("mTarget").textContent = "아직 불러온 세트 없음 — 위에서 골라 [불러오기]"; $("mNextVer").textContent = "v?";
   }
   await refreshBundles();   // 번역 탭 드롭다운 갱신
@@ -1411,6 +1448,8 @@ $("mNewTemplate").addEventListener("click", async () => {
   const work = $("mNewWork").value.trim(),
         lang = $("mNewLang").value.trim().toLowerCase().replace(/^ko[-_]jp$/, "ko-ja");
   if (!work || !lang) return alert("새 작품명과 언어쌍을 입력하세요.");
+  if (mIsDirty() && !await uiConfirm(`${mDirtyName()} 에 저장하지 않은 변경이 있습니다.\n새 작품을 만들면 이 변경은 사라집니다.`,
+      { ok: "저장하지 않고 새로 만들기", cancel: "취소" })) return;
   // 이미 있는 작품·언어면 덮어쓰기 사고 방지
   const dup = BUNDLES.some(b => b.work.normalize('NFC') === work.normalize('NFC')
     && (b.langs || []).some(l => l.lang === lang));
@@ -1487,6 +1526,7 @@ async function mSave(version) {
   const d = await r.json();
   if (d.ok) {
     mState.version = d.version;
+    mMarkSaved();
     mMsg(`저장됨: ${d.work} / ${d.lang} / ${d.version}`, true);
     const _sm = [...new Set(collectSteps().map(s => s.model).filter(Boolean))];
     $("mTarget").textContent = `편집 중: ${d.work} / ${d.lang} / ${d.version} — STEP1~${document.querySelectorAll('#mSteps .mstep').length} 프롬프트`
@@ -1659,11 +1699,13 @@ bootstrap();
   </div>
 </div>
 <script>
-function _uiDialog(msg, withCancel) {
+function _uiDialog(msg, withCancel, labels) {
   return new Promise(resolve => {
     const box = document.getElementById("uiDlg");
     document.getElementById("uiDlgMsg").textContent = String(msg);
     const ok = document.getElementById("uiDlgOk"), cancel = document.getElementById("uiDlgCancel");
+    ok.textContent = (labels && labels.ok) || "확인";
+    cancel.textContent = (labels && labels.cancel) || "취소";
     cancel.style.display = withCancel ? "" : "none";
     const done = v => { box.style.display = "none"; ok.onclick = cancel.onclick = null; document.removeEventListener("keydown", onKey); resolve(v); };
     const onKey = e => { if (e.key === "Escape") done(false); else if (e.key === "Enter") { e.preventDefault(); done(true); } };
@@ -1672,7 +1714,7 @@ function _uiDialog(msg, withCancel) {
     box.style.display = "flex"; ok.focus();
   });
 }
-function uiConfirm(msg) { return _uiDialog(msg, true); }
+function uiConfirm(msg, labels) { return _uiDialog(msg, true, labels); }
 window.alert = function (msg) { _uiDialog(msg, false); };
 </script>
 </body>
