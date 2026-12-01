@@ -788,6 +788,7 @@ async function downloadBatchZip() {
   const btn = $("zipBtn"), status = $("zipStatus"), out = $("zipResult");
   const items = [...document.querySelectorAll("#episodes .final")].map(f => ({
     episode: f.dataset.episode || "",
+    stamp: f.dataset.stamp || "",
     text: (f.querySelector("textarea") ? f.querySelector("textarea").value : "")
   })).filter(it => it.episode);
   if (!items.length) { if (status) status.textContent = "다운로드할 결과가 없습니다."; return; }
@@ -1026,6 +1027,7 @@ function handleRun(ev) {
     const fin = document.createElement("div");
     fin.className = "final";
     fin.dataset.episode = ev.episode;
+    fin.dataset.stamp = ev.stamp || "";   // 추출 시각(예: 20261201_2031) — 받는 파일명 끝에 붙음
     fin.innerHTML = `<h2 style="margin-top:14px;">최종 결과</h2>
       <textarea spellcheck="false"></textarea>
       <div class="toolbar"><button class="sec b-copy">복사</button>
@@ -1043,7 +1045,7 @@ function handleRun(ev) {
     fin.querySelector("textarea").value = ev.output;
     fin.querySelector(".b-copy").addEventListener("click", () => copyText(ev.output));
     fin.querySelector(".b-dl").addEventListener("click", () =>
-      downloadText(`${$("workSelect").value}_${ev.episode.replace(/\.[^.]+$/,"")}.txt`, ev.output));
+      downloadText(`${ev.file_base || ($("workSelect").value + "_" + ev.episode.replace(/\.[^.]+$/,""))}.txt`, ev.output));
     fin.querySelector(".b-docx").addEventListener("click", () => makeDocx(fin, ev.episode));
     fin.querySelector(".ev-gen").addEventListener("click", () => makeEvalSheet(fin, ev.episode));
     block.querySelector(".epbody").appendChild(fin);

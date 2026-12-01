@@ -1166,6 +1166,7 @@ def run_episodes(payload: dict = Body(...)) -> StreamingResponse:
             import re as _re_zip
             safe_work = _re_zip.sub(r'[\\/:*?"<>|]', "", str(work)).strip() or "WORK"
             run_tag = _run_tag("+".join(m.split("/")[-1] for m in used))  # 단계별이면 모델들 이어서
+            run_stamp = "_".join(run_tag.split("_", 2)[:2])  # 추출 시각 20261201_2031 — 결과 파일명 끝에 붙임
             out_root = _work_dir(work) / "output" / run_tag
             out_root.mkdir(parents=True, exist_ok=True)
 
@@ -1238,7 +1239,8 @@ def run_episodes(payload: dict = Body(...)) -> StreamingResponse:
                     _save_postcheck_files(outd, res)
                     _postcheck_history(work, "앱", run_tag, eid, res)
                     # 완료 즉시 Word(.docx) 자동 저장 — 창을 닫아도 결과가 남도록
-                    doc_name = f"{_out_base(safe_work, Path(eid).stem)}_{run_tag.split('_',2)[0]}_{run_tag.split('_',2)[1]}.docx"
+                    file_base = f"{_out_base(safe_work, Path(eid).stem)}_{run_stamp}"
+                    doc_name = f"{file_base}.docx"
                     try:
                         import docx as _docx
                         _d = _docx.Document()
@@ -1252,7 +1254,7 @@ def run_episodes(payload: dict = Body(...)) -> StreamingResponse:
                         totals["sec"] += ep_sec; totals["in"] += ep_in
                         totals["out"] += ep_out; totals["cost"] += ep_cost
                     q.put({"type": "episode_final", "episode": eid, "index": idx,
-                           "output": final_text,
+                           "output": final_text, "file_base": file_base, "stamp": run_stamp,
                            "saved": str(outd / "final.txt"),
                            "seconds": round(ep_sec, 2), "in_tokens": ep_in,
                            "out_tokens": ep_out, "cost": ep_cost})
@@ -2311,6 +2313,9 @@ def export_zip(payload: dict = Body(...)) -> JSONResponse:
             text = it.get("text") or ""
             safe_stem = _re.sub(r'[\\/:*?"<>|]', "", stem).strip() or f"회차{n+1}"
             member = _out_base(safe_work, safe_stem)
+            stamp = str(it.get("stamp") or "")  # 그 회차를 추출한 시각(앱 실행 단위)
+            if _re.fullmatch(r"\d{8}_\d{4}", stamp):
+                member += f"_{stamp}"
             if fmt == "txt":
                 zf.writestr(member + ".txt", text)
             else:
