@@ -31,6 +31,7 @@ from .io_utils import read_text
 from .paths import data_root, resource_root
 from .pipeline import Pipeline
 from . import postcheck as _postcheck
+from .version import build_version
 
 ROOT = Path(__file__).resolve().parent.parent
 RESOURCE_ROOT = resource_root()          # 번들된 읽기전용 리소스(config/web/기본 prompts)
@@ -529,6 +530,7 @@ def bootstrap() -> JSONResponse:
         "key_status": key_status,
         "key_managed": KEY_MANAGED,   # True 면 UI 에서 키 입력 숨김(회사 공용 키 운영)
         "auth_required": bool(APP_PASSWORD),
+        "app_version": build_version() or "소스 실행",   # 빌드 태그(예: v2026.12.01-1922)
     })
 
 

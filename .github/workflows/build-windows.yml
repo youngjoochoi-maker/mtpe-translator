@@ -29,19 +29,31 @@ jobs:
           pip install -r requirements.txt
           pip install pyinstaller
 
+      # 빌드 버전(태그 이름)을 앱에 넣는다 → 앱 화면·창 제목에 표시
+      - name: 빌드 버전 기록
+        shell: bash
+        run: echo "BUILD = \"${GITHUB_REF_NAME}\"" > mtpe/_build.py
+
       - name: 빌드 — 데스크톱 앱 (PyInstaller)
         run: pyinstaller mtpe.spec --noconfirm
 
       - name: 빌드 — 자동화 API 서버 (PyInstaller)
         run: pyinstaller mtpe_api.spec --noconfirm
 
+      # 받은 파일만 봐도 버전을 알 수 있게 파일명에 버전(태그) 붙이기
+      - name: 파일명에 버전 붙이기
+        shell: bash
+        run: |
+          cp dist/MTPE.exe "dist/MTPE_${GITHUB_REF_NAME}.exe"
+          cp dist/MTPEApi.exe "dist/MTPEApi_${GITHUB_REF_NAME}.exe"
+
       - name: 아티팩트 업로드 (.exe 다운로드)
         uses: actions/upload-artifact@v4
         with:
           name: MTPE-windows
           path: |
-            dist/MTPE.exe
-            dist/MTPEApi.exe
+            dist/MTPE_${{ github.ref_name }}.exe
+            dist/MTPEApi_${{ github.ref_name }}.exe
 
       # 태그(v*) 푸시면 Release 에도 첨부(데스크톱 앱 + API 서버)
       - name: Release 첨부
@@ -49,8 +61,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            dist/MTPE.exe
-            dist/MTPEApi.exe
+            dist/MTPE_${{ github.ref_name }}.exe
+            dist/MTPEApi_${{ github.ref_name }}.exe
 
   # ── macOS .app (같은 태그로 Release 에 함께 첨부) ──
   build-mac:
@@ -72,6 +84,9 @@ jobs:
           pip install -r requirements.txt
           pip install pyinstaller
 
+      - name: 빌드 버전 기록
+        run: echo "BUILD = \"${GITHUB_REF_NAME}\"" > mtpe/_build.py
+
       - name: 빌드 — 데스크톱 앱 (.app)
         run: pyinstaller mtpe.spec --noconfirm
 
@@ -88,16 +103,16 @@ jobs:
           mv "dist/MTPE.app" "dist/MTPE-mac/"
           cp "tools/mac_처음_실행하기.command" "dist/MTPE-mac/처음 실행하기.command"
           chmod +x "dist/MTPE-mac/처음 실행하기.command"
-          cd dist && ditto -c -k --keepParent "MTPE-mac" "MTPE-mac.zip"
+          cd dist && ditto -c -k --keepParent "MTPE-mac" "MTPE-mac_${GITHUB_REF_NAME}.zip"
 
       - name: 아티팩트 업로드 (.app)
         uses: actions/upload-artifact@v4
         with:
           name: MTPE-mac
-          path: dist/MTPE-mac.zip
+          path: dist/MTPE-mac_${{ github.ref_name }}.zip
 
       - name: Release 첨부
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/MTPE-mac.zip
+          files: dist/MTPE-mac_${{ github.ref_name }}.zip

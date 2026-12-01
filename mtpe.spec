@@ -19,6 +19,7 @@ datas = [
 ]
 binaries = []
 hiddenimports = [
+    'mtpe._build',   # 빌드 버전(Actions 에서 생성, 없으면 무시)
     # uvicorn 은 동적 import 가 많아 명시
     'uvicorn', 'uvicorn.logging', 'uvicorn.loops', 'uvicorn.loops.auto',
     'uvicorn.protocols', 'uvicorn.protocols.http', 'uvicorn.protocols.http.auto',

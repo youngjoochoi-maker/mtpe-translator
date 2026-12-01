@@ -186,7 +186,7 @@
 </head>
 <body>
 <header>
-  <h1>MT 추출</h1>
+  <h1>MT 추출 <span id="appVer" style="font-size:12px; font-weight:400; color:var(--mut);" title="앱 버전(빌드 날짜·시각)"></span></h1>
   <nav class="tabs">
     <button class="tab active" data-view="translate">번역</button>
     <button class="tab" data-view="manage">프롬프트 관리</button>
@@ -422,6 +422,7 @@ async function bootstrap() {
   if (r.status === 401) { location.href = "/login"; return; }
   const d = await r.json();
   BUNDLES = d.bundles; MODELS = d.models; DEFAULTS = d.defaults; KEYSTATUS = d.key_status;
+  if ($("appVer")) $("appVer").textContent = d.app_version || "";
   try {
     const _cc = localStorage.getItem("mtpe_concurrency") || String((DEFAULTS && DEFAULTS.concurrency) || 3);
     if ($("concurrency")) $("concurrency").value = _cc;

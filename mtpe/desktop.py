@@ -153,8 +153,9 @@ def main() -> None:
     try:
         import webview  # pywebview
 
+        from .version import build_version
         webview.create_window(
-            "MTPE 번역 파이프라인", url, width=1280, height=880, min_size=(900, 600),
+            f"MTPE 번역 파이프라인 {build_version()}".strip(), url, width=1280, height=880, min_size=(900, 600),
             js_api=_DesktopApi(),
         )
         webview.start()

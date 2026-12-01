@@ -28,3 +28,6 @@ _serverdata/
 
 # 분권 API 토큰(비밀)
 splitter_api_token.txt
+
+# 빌드 버전(Actions 빌드 때 생성)
+mtpe/_build.py
