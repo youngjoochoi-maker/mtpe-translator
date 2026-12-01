@@ -221,7 +221,8 @@ def _count_tok(model: str, text: str) -> int:
     if not text:
         return 0
     try:
-        import litellm
+        from .llm import load_litellm
+        litellm = load_litellm()
         n = int(litellm.token_counter(model=model, text=text) or 0)
         if n > 0:
             return n
@@ -237,7 +238,8 @@ def estimate_usage(model: str, in_text: str, out_text: str):
     ot = _count_tok(model, out_text or "")
     cost = 0.0
     try:
-        import litellm
+        from .llm import load_litellm
+        litellm = load_litellm()
         pc, cc = litellm.cost_per_token(model=model, prompt_tokens=it, completion_tokens=ot)
         cost = float(pc or 0) + float(cc or 0)
     except Exception:

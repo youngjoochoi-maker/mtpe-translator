@@ -20,6 +20,58 @@ class TruncatedResponseError(RuntimeError):
         self.partial = partial
 
 
+import threading as _threading
+import time as _time_mod
+
+_LITELLM_LOCK = _threading.Lock()
+_litellm_mod = None
+_LITELLM_TRIES = 4
+
+
+def load_litellm():
+    """litellm 을 한 번만, 한 스레드씩 불러온다. (litellm 을 쓰는 곳은 모두 이 함수로)
+
+    2026-12-01 n8n 배치: 서버 재시작 뒤 첫 실행에서 회차 2개가 동시에 litellm(→openai)을 처음 불러오다
+    한 회차가 '[Errno 4] Interrupted system call'(라이브러리 폴더 읽기가 끊김)로 실패했다.
+    → 잠금으로 동시 첫 불러오기를 막고, 이런 일시적인 파일 읽기 오류(OSError)는 잠깐 쉬고 다시 불러온다.
+    """
+    global _litellm_mod
+    if _litellm_mod is not None:
+        return _litellm_mod
+    with _LITELLM_LOCK:
+        if _litellm_mod is None:
+            import importlib
+            for attempt in range(1, _LITELLM_TRIES + 1):
+                try:
+                    import litellm as _m
+                    _m.completion  # noqa: B018 — 핵심 함수까지 불러졌는지 확인
+                    _litellm_mod = _m
+                    break
+                except ImportError:
+                    raise
+                except OSError as exc:
+                    if attempt == _LITELLM_TRIES:
+                        raise
+                    try:
+                        from .logbuf import log as _log
+                        _log(f"⏳ 모델 라이브러리 불러오기 일시 오류({exc.strerror or exc}) → {attempt}초 후 재시도")
+                    except Exception:  # noqa: BLE001
+                        pass
+                    importlib.invalidate_caches()
+                    _time_mod.sleep(attempt)
+    return _litellm_mod
+
+
+def preload_litellm_async() -> None:
+    """서버 시작 때 백그라운드에서 미리 불러 둔다(첫 번역 지연·동시 첫 불러오기 방지). 실패해도 무시."""
+    def _run():
+        try:
+            load_litellm()
+        except Exception:  # noqa: BLE001
+            pass
+    _threading.Thread(target=_run, name="litellm-preload", daemon=True).start()
+
+
 import re as _re
 _REFUSAL_RE = _re.compile(
     r"^\s*(I'm sorry|I am sorry|Sorry)[,.]?\s*(but\s+)?I (can't|cannot|can not|won't|am unable to)\s+(assist|help|comply|provide|fulfill|do that)"
@@ -49,7 +101,7 @@ def call_llm(
       ANTHROPIC_API_KEY / OPENAI_API_KEY / GEMINI_API_KEY ...
     """
     try:
-        from litellm import completion
+        completion = load_litellm().completion
     except ImportError as exc:  # pragma: no cover
         raise RuntimeError(
             "litellm 이 필요합니다: pip install litellm"
@@ -123,7 +175,7 @@ def call_llm(
 def _model_max_output(model: str) -> int | None:
     """LiteLLM 모델 정보에서 출력 토큰 상한을 조회(모르면 None)."""
     try:
-        import litellm
+        litellm = load_litellm()
         info = litellm.get_model_info(model)
         v = info.get("max_output_tokens") or info.get("max_tokens")
         return int(v) if v else None
@@ -179,8 +231,8 @@ def _completion_with_fallback(kwargs: dict):
     - max_tokens 가 모델 상한보다 크면 상한으로 낮춤. 그래도 거부되면 오류 메시지의 상한값으로 1회 재시도.
     """
     import re
-    import litellm
-    from litellm import completion
+    litellm = load_litellm()
+    completion = litellm.completion
 
     litellm.drop_params = True  # 지원하지 않는 파라미터는 조용히 제거
 

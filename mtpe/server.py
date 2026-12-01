@@ -1366,7 +1366,8 @@ def estimate_run(payload: dict = Body(...)) -> JSONResponse:
     n_sm = len(step_models)
     cost = 0.0
     try:
-        import litellm
+        from .llm import load_litellm
+        litellm = load_litellm()
         for m in step_models:
             pc, cc = litellm.cost_per_token(model=m, prompt_tokens=int(est_in / n_sm),
                                             completion_tokens=int(est_out / n_sm))
@@ -2333,6 +2334,14 @@ def export_zip_download(work: str, name: str):
     if not fp.exists() or fp.suffix.lower() != ".zip":
         return JSONResponse({"error": "파일을 찾을 수 없습니다."}, status_code=404)
     return FileResponse(str(fp), filename=name, media_type="application/zip")
+
+
+@app.on_event("startup")
+def _preload_llm_lib() -> None:
+    """모델 라이브러리(litellm)를 서버 시작 때 백그라운드로 미리 불러 둔다.
+    → 첫 배치에서 여러 회차가 동시에 처음 불러오다 실패하는 일 방지(2026-12-01 Errno 4)."""
+    from .llm import preload_litellm_async
+    preload_litellm_async()
 
 
 @app.on_event("startup")
