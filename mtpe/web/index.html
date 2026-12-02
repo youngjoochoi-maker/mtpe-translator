@@ -401,7 +401,7 @@ function currentModel() {
 function requiredKeysForCurrent() {
   const cur = currentModel();
   let ms = [cur];
-  if (cur === "__set__") { ms = currentSetModels(); if (!ms.length) ms = [DEFAULTS.model]; }
+  if (cur === "__set__") { ms = currentSetModels(); if (!ms.length || currentSetUnset()) ms = [...ms, DEFAULTS.model]; }
   return [...new Set(ms.map(requiredKeyFor).filter(Boolean))];
 }
 // 키 저장 대상: 미설정 키 우선
@@ -487,6 +487,12 @@ function setModelsFor(work, lang, version) {
 function currentSetModels() {
   return setModelsFor($("workSelect").value, $("langSelect").value, $("versionSelect").value);
 }
+// 이 세트에 모델 '지정 안 함' 단계가 있는지 — 그 단계는 기본 모델로 실행됨
+function currentSetUnset() {
+  const b = BUNDLES.find(x => x.work === $("workSelect").value);
+  const l = b && b.langs.find(x => x.lang === $("langSelect").value);
+  return !!(l && l.unset && l.unset[$("versionSelect").value]);
+}
 function selectModel(m) {
   if (m === "__set__" || MODELS.some(x => x.model === m)) {
     $("modelSelect").value = m; $("modelCustom").style.display = "none";
@@ -497,46 +503,53 @@ function selectModel(m) {
 // '세트 지정 모델 (단계별)' 항목 이름에 이 세트의 모델들을 표시
 function updateSetOption(ms) {
   const o = [...$("modelSelect").options].find(x => x.value === "__set__"); if (!o) return;
-  o.textContent = ms.length
-    ? `세트 지정 모델 (단계별: ${ms.map(modelShort).join(" · ")})`
-    : `세트 지정 모델 (지정 없음 → 기본 ${modelShort(DEFAULTS.model)})`;
+  o.textContent = !ms.length
+    ? `세트 지정 모델 (지정 없음 → 기본 ${modelShort(DEFAULTS.model)})`
+    : currentSetUnset()
+      ? `세트 지정 모델 (단계별: ${ms.map(modelShort).join(" · ")} + 지정 안 한 단계는 기본 ${modelShort(DEFAULTS.model)})`
+      : `세트 지정 모델 (단계별: ${ms.map(modelShort).join(" · ")})`;
 }
 function applySetModel() {
   const ms = currentSetModels();
   updateSetOption(ms);
-  if (ms.length > 1) selectModel("__set__");          // 단계별로 모델이 다르면 단계별 실행
-  else if (ms.length === 1) selectModel(ms[0]);
+  // 단계별로 모델이 다르거나, 일부 단계만 지정했으면 단계별 실행
+  // (예: Step 4만 Gemini → 그 모델 하나로 전 단계를 돌리면 안 됨)
+  if (ms.length > 1 || (ms.length === 1 && currentSetUnset())) selectModel("__set__");
+  else if (ms.length === 1) selectModel(ms[0]);           // 전 단계가 같은 모델로 지정된 세트
   else if ($("modelSelect").value === "__set__" && DEFAULTS.model) selectModel(DEFAULTS.model);
   refreshKeyUI();
   updateSetModelNote();
 }
 function updateSetModelNote() {
   const el = $("setModelNote"); if (!el) return;
-  const ms = currentSetModels(), cur = currentModel();
+  const ms = currentSetModels(), cur = currentModel(), unset = currentSetUnset();
   const b = (t) => `<b>${esc(t)}</b>`;
   if (!$("versionSelect").value) { el.style.display = "none"; return; }
   if (cur === "__set__") {
     el.className = "note ok";
     el.innerHTML = ms.length
       ? `📌 세트 지정 모델로 단계마다 따로 추출합니다: ${ms.map(m => b(modelLabel(m))).join(", ")}`
-        + `<br><span class="fhelp">모델이 지정되지 않은 단계는 기본 모델 ${esc(modelLabel(DEFAULTS.model))}. 자동화(지시서 모델 칸 비움)와 같은 방식입니다.</span>`
+        + (unset ? ` + 모델 '지정 안 함' 단계는 기본 모델 ${b(modelLabel(DEFAULTS.model))}` : "")
+        + `<br><span class="fhelp">${unset ? "지정 안 한 단계를 다른 모델로 돌리려면 프롬프트 관리에서 그 단계 모델을 직접 고르고 저장하세요. " : ""}자동화(지시서 모델 칸 비움)와 같은 방식입니다.</span>`
       : `📌 이 세트에는 지정 모델이 없어 전 단계를 기본 모델 ${b(modelLabel(DEFAULTS.model))}(으)로 추출합니다.`;
   } else if (!ms.length) {
     el.className = "note";
     el.innerHTML = `📌 이 프롬프트 세트에는 지정 모델이 없습니다. 위 1번에서 고른 ${b(modelLabel(cur))}(으)로 추출합니다.`
       + `<br><span class="fhelp">자동화(n8n)는 지시서 모델 칸이 비어 있으면 기본 모델 ${esc(modelLabel(DEFAULTS.model))}을 씁니다.</span>`;
-  } else if (ms.length === 1 && ms[0] === cur) {
+  } else if (ms.length === 1 && !unset && ms[0] === cur) {
     el.className = "note ok";
     el.innerHTML = `📌 이 프롬프트 세트의 지정 모델: ${b(modelLabel(ms[0]))} <span class="fhelp">(${esc(ms[0])})</span> — 자동 선택됨`
       + `<br><span class="fhelp">자동화(n8n)도 지시서 모델 칸이 비어 있으면 이 모델로 추출합니다.</span>`;
-  } else if (ms.length === 1) {
+  } else if (ms.length === 1 && !unset) {
     el.className = "note";
     el.innerHTML = `⚠ 이 세트의 지정 모델은 ${b(modelLabel(ms[0]))}인데, 지금 ${b(modelLabel(cur))}이(가) 선택되어 있습니다. 이대로 실행하면 ${b(modelLabel(cur))}(으)로 추출됩니다. `
       + `<button type="button" class="sec" id="setModelReset" style="margin-top:6px;">지정 모델로 되돌리기</button>`;
     $("setModelReset").onclick = () => { selectModel(ms[0]); refreshKeyUI(); updateSetModelNote(); };
   } else {
     el.className = "note";
-    el.innerHTML = `⚠ 이 세트는 단계별로 다른 모델(${ms.map(m => b(modelLabel(m))).join(", ")})이 지정되어 있는데, 지금 ${b(modelLabel(cur))} 하나로 전 단계를 실행하게 되어 있습니다. `
+    el.innerHTML = (unset
+        ? `⚠ 이 세트는 일부 단계만 모델(${ms.map(m => b(modelLabel(m))).join(", ")})이 지정되어 있는데, 지금 ${b(modelLabel(cur))} 하나로 전 단계를 실행하게 되어 있습니다. `
+        : `⚠ 이 세트는 단계별로 다른 모델(${ms.map(m => b(modelLabel(m))).join(", ")})이 지정되어 있는데, 지금 ${b(modelLabel(cur))} 하나로 전 단계를 실행하게 되어 있습니다. `)
       + `<button type="button" class="sec" id="setModelReset" style="margin-top:6px;">단계별 지정 모델로 되돌리기</button>`;
     $("setModelReset").onclick = () => { selectModel("__set__"); refreshKeyUI(); updateSetModelNote(); };
   }
@@ -1182,7 +1195,7 @@ function updateCardSummary(el) {
 function _isPresetModel(m) { return !!m && (MODELS || []).some(x => x.model === m && x.model !== "mock"); }
 function stepModelOptions(cur) {
   cur = cur || "";
-  const opts = [`<option value="" ${cur ? "" : "selected"}>지정 안 함 (실행할 때 고른 모델)</option>`]
+  const opts = [`<option value="" ${cur ? "" : "selected"}>지정 안 함 (기본 모델 ${esc(modelShort(DEFAULTS.model))})</option>`]
     .concat((MODELS || []).filter(m => m.model !== "mock").map(m =>
       `<option value="${esc(m.model)}" ${m.model === cur ? "selected" : ""}>${m.label} — ${esc(m.model)}</option>`));
   opts.push(`<option value="__custom__" ${cur && !_isPresetModel(cur) ? "selected" : ""}>직접 입력…</option>`);
@@ -1316,7 +1329,9 @@ async function mLoadBundle(work, lang, version) {
   renderSteps(d.steps);
   const _ms = [...new Set((d.steps || []).map(s => s.model).filter(Boolean))];
   $("mTarget").textContent = `편집 중: ${d.work} / ${d.lang} / ${d.version} — STEP1~${d.steps.length} 프롬프트`
-    + (_ms.length ? ` · 지정 모델: ${_ms.map(modelLabel).join(", ")}` : " · 지정 모델 없음(기본 모델)");
+    + (_ms.length ? ` · 지정 모델: ${_ms.map(modelLabel).join(", ")}`
+        + ((d.steps || []).some(s => !s.model) ? ` (지정 안 한 단계는 기본 ${modelLabel(DEFAULTS.model)})` : "")
+      : " · 지정 모델 없음(기본 모델)");
   await mRefreshNextVer();
   tuneOutputs = {}; tunePrompts = {}; tuneByEp = {}; tuneCurEp = "";
   populateTuneEpisodes();

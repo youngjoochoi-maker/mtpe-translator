@@ -111,18 +111,26 @@ def resolve_version(lang_dir: Path, version: str | None) -> Path:
     return max(versions, key=lambda p: _version_key(p.name))
 
 
-def _set_models(meta_path: Path) -> list[str]:
-    """meta.yaml 의 단계별 지정 모델 목록(순서 유지·중복 제거). 지정이 없으면 []."""
+def _set_model_info(meta_path: Path) -> tuple[list[str], bool]:
+    """meta.yaml 의 (단계별 지정 모델 목록[순서 유지·중복 제거], 모델 '지정 안 함' 단계가 있는지)."""
     try:
         meta = yaml.safe_load(meta_path.read_text(encoding="utf-8")) or {}
     except Exception:  # noqa: BLE001
-        return []
+        return [], False
     out: list[str] = []
+    unset = False
     for st in meta.get("steps") or []:
         m = (st or {}).get("model")
-        if m and m not in out:
+        if not m:
+            unset = True
+        elif m not in out:
             out.append(m)
-    return out
+    return out, unset
+
+
+def _set_models(meta_path: Path) -> list[str]:
+    """meta.yaml 의 단계별 지정 모델 목록(순서 유지·중복 제거). 지정이 없으면 []."""
+    return _set_model_info(meta_path)[0]
 
 
 def list_bundles(prompts_root: str | Path) -> list[dict]:
@@ -142,8 +150,12 @@ def list_bundles(prompts_root: str | Path) -> list[dict]:
             )
             if versions:
                 # 버전별 지정 모델(meta.yaml 단계별 model, 중복 제거) — 앱에서 "이 세트는 어떤 LLM" 표시용
-                models = {v: _set_models(lang_dir / v / "meta.yaml") for v in versions}
-                langs.append({"lang": lang_dir.name, "versions": versions, "models": models})
+                # unset: 모델 '지정 안 함' 단계가 있는 버전(일부 단계만 지정한 세트를 한 모델로 오인하지 않게)
+                info = {v: _set_model_info(lang_dir / v / "meta.yaml") for v in versions}
+                models = {v: info[v][0] for v in versions}
+                unset = {v: info[v][1] for v in versions}
+                langs.append({"lang": lang_dir.name, "versions": versions, "models": models,
+                              "unset": unset})
         if langs:
             works.append({"work": work_dir.name, "langs": langs})
     return works
