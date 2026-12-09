@@ -147,6 +147,7 @@ _JP_SPACE_AFTER_QE_RE = re.compile(r'([？！])[ \u3000]+')
 # 줄 전체가 『…』 하나로 된 대사(문장 내 인용이 아닌 독립 대사)만 낫표로 바꾼다
 _JP_DBL_BRACKET_DIALOG_RE = re.compile(r'^\s*『([^『』]*)』\s*$')
 _JP_SQUOTE_RE = re.compile(r"[‘']([^‘’'\n]{1,200}?)[’']")
+_JP_TRAILING_PERIOD_RE = re.compile(r'。$')
 _JP_DQUOTE_RE = re.compile(r'[“"]([^“”"\n]{1,200}?)[”"]')
 
 
@@ -159,8 +160,9 @@ def _jp_text_transform(line: str) -> str:
     line = line.replace("「", "｢").replace("」", "｣")
     # 겹낫표로 나온 대사 → 반각 낫표 (모델이 대사에 『』를 쓰는 경우)
     line = _JP_DBL_BRACKET_DIALOG_RE.sub(lambda m: "｢" + m.group(1) + "｣", line)
-    # 속마음(작은따옴표) → （ ）, 강조·인용(큰따옴표) → 『 』  ※ 일본 출판 관행
-    line = _JP_SQUOTE_RE.sub(lambda m: "（" + m.group(1) + "）", line)
+    # 속마음(작은따옴표)은 MTPE 가이드대로 ' ' 그대로 둔다(화면·txt와 같게). 닫는 ' 앞 。만 뺀다.
+    # 강조·인용(큰따옴표) → 『 』  ※ 일본 출판 관행
+    line = _JP_SQUOTE_RE.sub(lambda m: m.group(0)[0] + _JP_TRAILING_PERIOD_RE.sub("", m.group(1)) + m.group(0)[-1], line)
     line = _JP_DQUOTE_RE.sub(lambda m: "『" + m.group(1) + "』", line)
     line = _norm_ellipsis(line)
     line = _JP_PERIOD_BEFORE_CLOSE_RE.sub("", line)
