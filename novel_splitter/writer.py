@@ -74,6 +74,8 @@ class Writer:
         extension = ".docx" if document.file_format == "docx" else ".txt"
 
         results: List[WriteResult] = []
+        # docx 는 원본을 복사해서 저장(메모·서식·각주·그림 보존). 원본은 한 번만 연다.
+        docx_writer = None
         for i, chunk in enumerate(chunks, start=1):
             filename = build_output_filename(
                 stem, i, extension, number_position=number_position
@@ -88,7 +90,14 @@ class Writer:
                 continue
 
             if document.file_format == "docx":
-                self._write_docx(chunk, path)
+                if document.source_path:
+                    if docx_writer is None:
+                        from .docx_copy import DocxChunkWriter
+
+                        docx_writer = DocxChunkWriter(document.source_path)
+                    docx_writer.write(chunk, path)
+                else:
+                    self._write_docx(chunk, path)
             else:
                 self._write_txt(chunk, path, document.encoding)
 
@@ -102,9 +111,9 @@ class Writer:
     @staticmethod
     def _write_docx(blocks: List["Block"], path: str) -> None:
         """
-        블록 리스트를 새 docx 파일로 저장한다.
-        문단은 문단으로, 표는 표(테두리 포함)로 다시 작성하여
-        원본의 표 구조를 보존한다.
+        블록 리스트를 새 docx 파일로 저장한다(글자만, 서식·메모 없음).
+        원본 경로가 없을 때만 쓰는 예비 경로. 보통은 docx_copy.DocxChunkWriter 가
+        원본을 복사해 저장한다.
         """
         from docx import Document as DocxDocument
 

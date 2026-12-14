@@ -48,6 +48,21 @@ def split_sentences(text: str) -> List[str]:
     return sentences
 
 
+def _sub_paragraph(block: ParagraphBlock, start: int, end: int, partition: bool) -> ParagraphBlock:
+    """
+    문단 block 의 글자 [start, end) 만 가진 새 문단 블록을 만든다.
+    원본 docx 위치(src)와 원문 글자 범위(span)를 함께 기록해,
+    writer 가 원본 XML 에서 그 부분만 잘라 메모·서식을 보존할 수 있게 한다.
+    """
+    base = block.span[0] if block.span else 0
+    return ParagraphBlock(
+        text=block.text[start:end],
+        src=block.src,
+        span=(base + start, base + end),
+        partition=partition,
+    )
+
+
 class Splitter:
     """분권 전략을 모아둔 클래스."""
 
@@ -126,10 +141,12 @@ class Splitter:
                 current = []
                 if include_separator:
                     if remove_separator:
+                        stripped = self._strip_separator_start(block.text, separator)
+                        # 남는 글자는 원문 줄의 뒷부분 → 원본 위치(span)를 같이 넘겨
+                        # 메모·서식이 그대로 남게 한다(글자 아닌 요소는 모두 유지).
+                        cut = len(block.text) - len(stripped)
                         current.append(
-                            ParagraphBlock(
-                                text=self._strip_separator_start(block.text, separator)
-                            )
+                            _sub_paragraph(block, cut, len(block.text), partition=False)
                         )
                     else:
                         current.append(block)
@@ -168,7 +185,9 @@ class Splitter:
                         idx = block.text.rfind(separator)
                         stripped = block.text[:idx].rstrip()
                         if stripped.strip():
-                            current.append(ParagraphBlock(text=stripped))
+                            current.append(
+                                _sub_paragraph(block, 0, len(stripped), partition=False)
+                            )
                     else:
                         current.append(block)
                 # include_separator=False 이면 구분자 줄은 통째로 버린다.
@@ -277,21 +296,45 @@ class Splitter:
         current: List[Block] = []
         pending_sents: List[str] = []       # 현재 문단에서 현재 분권에 쌓이는 문장들
         pending_rows: List[List[str]] = []  # 현재 표에서 현재 분권에 쌓이는 행들
+        pending_row_idx: List[int] = []     # 그 행들의 원본 표 행 번호
         running = 0
+        # 지금 나누는 원본 블록과, 그 문단에서 아직 분권에 안 넣은 글자의 시작 위치.
+        # (원본 docx 의 메모·서식을 보존하려면 조각마다 원문 위치가 필요하다)
+        cur_block: "Block | None" = None
+        para_pos = 0
 
         def flush_para() -> None:
             """쌓인 문장들을 하나의 문단으로 합쳐 현재 분권에 넣는다."""
-            nonlocal pending_sents
+            nonlocal pending_sents, para_pos
             if pending_sents:
-                current.append(ParagraphBlock(text="".join(pending_sents)))
+                joined = "".join(pending_sents)
+                if cur_block is not None and len(joined) != len(cur_block.text):
+                    # 문단 일부만 들어가는 조각: 원문 위치를 기록
+                    current.append(
+                        _sub_paragraph(cur_block, para_pos, para_pos + len(joined), partition=True)
+                    )
+                elif cur_block is not None:
+                    current.append(cur_block)  # 문단 전체 → 원본 블록 그대로
+                else:
+                    current.append(ParagraphBlock(text=joined))
+                para_pos += len(joined)
                 pending_sents = []
 
         def flush_table() -> None:
             """쌓인 행들을 하나의 표로 합쳐 현재 분권에 넣는다."""
-            nonlocal pending_rows
+            nonlocal pending_rows, pending_row_idx
             if pending_rows:
-                current.append(TableBlock(rows=list(pending_rows)))
+                whole = cur_block is not None and len(pending_rows) == len(cur_block.rows)
+                if whole:
+                    current.append(cur_block)  # 표 전체 → 원본 블록 그대로
+                else:
+                    current.append(TableBlock(
+                        rows=list(pending_rows),
+                        src=getattr(cur_block, "src", None),
+                        row_idx=list(pending_row_idx),
+                    ))
                 pending_rows = []
+                pending_row_idx = []
 
         def close_chunk() -> None:
             """현재 분권을 확정하고 초기화한다(대기 중인 문단·표를 먼저 확정)."""
@@ -306,6 +349,7 @@ class Splitter:
         for block in blocks:
             if isinstance(block, ParagraphBlock):
                 flush_table()  # 블록 종류가 바뀌면 대기 중인 표를 먼저 확정
+                cur_block, para_pos = block, 0
                 sentences = split_sentences(block.text)
                 if not sentences:
                     # 빈 줄(빈 문단)도 구조 보존을 위해 그대로 유지
@@ -320,8 +364,12 @@ class Splitter:
 
             elif isinstance(block, TableBlock):
                 flush_para()  # 블록 종류가 바뀌면 대기 중인 문단을 먼저 확정
-                for row in block.rows:
+                cur_block = block
+                for r_i, row in enumerate(block.rows):
                     pending_rows.append(row)
+                    pending_row_idx.append(
+                        block.row_idx[r_i] if block.row_idx else r_i
+                    )
                     running += measure_text("\t".join(row))
                     if running >= limit:
                         close_chunk()
@@ -332,6 +380,7 @@ class Splitter:
                 # 알 수 없는 쪼갤 수 없는 블록: 통째로 배치
                 flush_para()
                 flush_table()
+                cur_block = None
                 current.append(block)
                 running += measure_text(block.count_text())
                 if running >= limit:

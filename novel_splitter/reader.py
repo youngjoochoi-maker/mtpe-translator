@@ -106,16 +106,17 @@ class Reader:
         from docx.text.paragraph import Paragraph as _Paragraph
 
         parent_elm = docx_doc.element.body
-        for child in parent_elm.iterchildren():
+        # src = 본문 요소 번호. writer 가 원본 XML(메모·서식 등)을 그대로 복사할 때 쓴다.
+        for idx, child in enumerate(parent_elm.iterchildren()):
             if isinstance(child, CT_P):
                 para = _Paragraph(child, docx_doc)
-                yield ParagraphBlock(text=para.text)
+                yield ParagraphBlock(text=para.text, src=idx)
             elif isinstance(child, CT_Tbl):
                 table = _Table(child, docx_doc)
                 rows = [
                     [cell.text for cell in row.cells] for row in table.rows
                 ]
-                yield TableBlock(rows=rows)
+                yield TableBlock(rows=rows, src=idx)
 
     def _read_txt(self, path: str) -> Document:
         """

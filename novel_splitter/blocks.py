@@ -17,12 +17,22 @@ docx 안의 표(table) 내용이 통째로 누락되는 문제가 있었다.
 - line_count()  : 줄수 계산 시 기여하는 줄 수
 - to_txt()      : txt 저장용 문자열
 - write_docx()  : docx 문서에 자신을 추가
+
+원본 위치(docx 전용, 2026-12-14)
+- src      : 원본 docx 본문(body)에서 몇 번째 요소인지. writer 가 이 위치의
+             원본 XML 을 그대로 복사해 메모·서식·각주·그림을 보존한다.
+- span     : (문단) 원본 문단 글자 중 이 블록이 차지하는 범위 [시작, 끝).
+             None 이면 문단 전체.
+- partition: (문단) span 으로 자를 때 메모 표시·그림 같은 글자 아닌 요소도
+             위치에 따라 나눌지(True, 글자수 분권) / 전부 남길지(False, 구분자 제거).
+- row_idx  : (표) 원본 표에서 이 블록이 가진 행 번호들. None 이면 표 전체.
+이 값들은 비교(==)에 쓰지 않는다.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import List
+from typing import List, Optional, Tuple
 
 
 class Block:
@@ -65,6 +75,9 @@ class ParagraphBlock(Block):
     """일반 문단(또는 txt 한 줄)."""
 
     text: str = ""
+    src: Optional[int] = field(default=None, compare=False)
+    span: Optional[Tuple[int, int]] = field(default=None, compare=False)
+    partition: bool = field(default=True, compare=False)
 
     def count_text(self) -> str:
         return self.text
@@ -93,6 +106,8 @@ class TableBlock(Block):
 
     # 표는 구분자 경계로 사용하지 않으므로 대표 텍스트는 비운다.
     text: str = ""
+    src: Optional[int] = field(default=None, compare=False)
+    row_idx: Optional[List[int]] = field(default=None, compare=False)
 
     def count_text(self) -> str:
         """모든 셀 텍스트를 이어 붙여 분량 계산에 사용한다(탭/개행 구분)."""
