@@ -262,6 +262,7 @@ class DocxChunkWriter:
             if el is not self.sect_pr:
                 body.remove(el)
 
+        adopt = []  # (요소, 빠진 구분자 줄 src 목록, 'before'|'after')
         for block in blocks:
             el = self._element_for(block)
             if el is None:
@@ -272,8 +273,13 @@ class DocxChunkWriter:
                 self.sect_pr.addprevious(el)
             else:
                 body.append(el)
+            if getattr(block, "memo_before", None):
+                adopt.append((el, block.memo_before, "before"))
+            if getattr(block, "memo_after", None):
+                adopt.append((el, block.memo_after, "after"))
 
-        kept = self._fix_comment_ranges(self._covered_ids(blocks))
+        adopted = self._adopt_comments(adopt)
+        kept = self._fix_comment_ranges(self._covered_ids(blocks) | adopted)
         self._drop_unpaired_bookmarks()
         self._prune_comments(kept | self.note_ids)
         self.doc.save(path)
@@ -353,6 +359,44 @@ class DocxChunkWriter:
                 ref_run = refs[cid].getparent()
                 ref_run.addprevious(_new("commentRangeEnd", cid))
         return ids
+
+    def _adopt_comments(self, adopt) -> Set[str]:
+        """
+        결과에서 빠진 구분자 줄에 달려 있던 메모를 옆 문단으로 옮겨 단다(2026-12-15).
+        - 'before'(앞 구분자 줄을 뺀 경우): 다음 화 첫 문단을 메모 범위로
+        - 'after' (뒤 구분자/마커 줄을 뺀 경우): 그 화 마지막 문단을 메모 범위로
+        메모가 빠진 줄에서 시작해 본문까지 이어지면, 없는 쪽 표시(시작 또는 끝)만 채운다.
+        반환: 옮겨 단 메모 id 집합(메모 목록에서 지우지 않도록).
+        """
+        out: Set[str] = set()
+        if not adopt or not self.comment_spans:
+            return out
+        body = self.body
+        for el, srcs, where in adopt:
+            paras = [el] if el.tag == _P else list(el.iter(_P))
+            if not paras:
+                continue
+            p = paras[0] if where == "before" else paras[-1]
+            for cid, (S, E) in self.comment_spans.items():
+                if not any(S[0] <= s <= E[0] for s in srcs):
+                    continue
+                out.add(cid)
+                if not any(e.get(_ID) == cid for e in body.iter(_C_START)):
+                    st = _new("commentRangeStart", cid)
+                    ppr = p.find(_PPR)
+                    if ppr is not None:
+                        ppr.addnext(st)
+                    else:
+                        p.insert(0, st)
+                if not any(e.get(_ID) == cid for e in body.iter(_C_REF)):
+                    end = next((e for e in body.iter(_C_END) if e.get(_ID) == cid), None)
+                    if end is None:
+                        end = _new("commentRangeEnd", cid)
+                        p.append(end)
+                    run = _new("r")
+                    run.append(_new("commentReference", cid))
+                    end.addnext(run)
+        return out
 
     def _drop_unpaired_bookmarks(self) -> None:
         """분권 경계에서 짝이 끊긴 책갈피 시작/끝을 지운다."""

@@ -15,6 +15,7 @@ splitter 는 이 블록 리스트들의 리스트를 반환한다.
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from typing import Callable, List
 
 from .blocks import Block, ParagraphBlock, TableBlock
@@ -60,6 +61,22 @@ def _sub_paragraph(block: ParagraphBlock, start: int, end: int, partition: bool)
         src=block.src,
         span=(base + start, base + end),
         partition=partition,
+    )
+
+
+def _with_memo(block: Block, before=(), after=()) -> Block:
+    """
+    결과에서 빠지는 구분자 줄(원본 src 번호)의 메모를 block 앞/뒤에 옮겨 달도록 표시한
+    복사본을 돌려준다(원본 블록은 바꾸지 않음). 원본 위치(src)가 없는 줄(txt)은 무시.
+    """
+    before = [s for s in before if s is not None]
+    after = [s for s in after if s is not None]
+    if not (before or after) or not hasattr(block, "memo_before"):
+        return block
+    return replace(
+        block,
+        memo_before=list(block.memo_before) + before,
+        memo_after=list(block.memo_after) + after,
     )
 
 
@@ -128,6 +145,15 @@ class Splitter:
     ) -> List[List[Block]]:
         chunks: List[List[Block]] = []
         current: List[Block] = []
+        # 버린 구분자 줄(원본 위치) — 그 줄의 메모를 다음 화 첫 블록 앞에 옮겨 단다
+        pending: List[int] = []
+
+        def add(b: Block) -> None:
+            nonlocal pending
+            if pending:
+                b = _with_memo(b, before=pending)
+                pending = []
+            current.append(b)
 
         for block in blocks:
             # 문단이면서 구분자로 '시작'하면 새 화의 경계
@@ -145,17 +171,20 @@ class Splitter:
                         # 남는 글자는 원문 줄의 뒷부분 → 원본 위치(span)를 같이 넘겨
                         # 메모·서식이 그대로 남게 한다(글자 아닌 요소는 모두 유지).
                         cut = len(block.text) - len(stripped)
-                        current.append(
-                            _sub_paragraph(block, cut, len(block.text), partition=False)
-                        )
+                        add(_sub_paragraph(block, cut, len(block.text), partition=False))
                     else:
-                        current.append(block)
-                # include_separator=False 이면 구분자 줄은 버린다.
+                        add(block)
+                else:
+                    # include_separator=False 이면 구분자 줄은 버린다(메모는 다음 블록으로).
+                    pending.append(block.src)
             else:
-                current.append(block)
+                add(block)
 
         if current:
             chunks.append(current)
+        if pending and chunks and chunks[-1]:
+            # 맨 끝 구분자 뒤에 내용이 없으면 마지막 화 끝에 단다
+            chunks[-1][-1] = _with_memo(chunks[-1][-1], after=pending)
         if not chunks:
             chunks = [list(blocks)]
         return chunks
@@ -171,6 +200,22 @@ class Splitter:
         #       구분자는 본문에 안 나오는 고유 문자열을 쓰는 것이 좋다.
         chunks: List[List[Block]] = []
         current: List[Block] = []
+        # 화 첫머리에서 버린 마커 줄(앞 화가 비어 붙일 곳이 없을 때) → 다음 블록 앞에
+        pending: List[int] = []
+
+        def add(b: Block) -> None:
+            nonlocal pending
+            if pending:
+                b = _with_memo(b, before=pending)
+                pending = []
+            current.append(b)
+
+        def drop(b: Block) -> None:
+            """구분자 줄을 결과에서 뺄 때: 그 줄의 메모를 이 화 마지막 블록 뒤에 옮겨 단다."""
+            if current:
+                current[-1] = _with_memo(current[-1], after=[b.src])
+            else:
+                pending.append(b.src)
 
         for block in blocks:
             # 문단이 구분자를 '포함'하면 그 줄이 현재 화의 마지막
@@ -185,22 +230,26 @@ class Splitter:
                         idx = block.text.rfind(separator)
                         stripped = block.text[:idx].rstrip()
                         if stripped.strip():
-                            current.append(
-                                _sub_paragraph(block, 0, len(stripped), partition=False)
-                            )
+                            add(_sub_paragraph(block, 0, len(stripped), partition=False))
+                        else:
+                            drop(block)  # 마커만 있던 줄은 통째로 빠짐
                     else:
-                        current.append(block)
-                # include_separator=False 이면 구분자 줄은 통째로 버린다.
+                        add(block)
+                else:
+                    # include_separator=False 이면 구분자 줄은 통째로 버린다.
+                    drop(block)
                 # 이 줄로 현재 화가 끝났으므로 확정
                 if current:
                     chunks.append(current)
                     current = []
             else:
-                current.append(block)
+                add(block)
 
         # 마지막 구분자 이후 남은 내용도 하나의 분권으로
         if current:
             chunks.append(current)
+        if pending and chunks and chunks[-1]:
+            chunks[-1][-1] = _with_memo(chunks[-1][-1], after=pending)
         if not chunks:
             chunks = [list(blocks)]
         return chunks

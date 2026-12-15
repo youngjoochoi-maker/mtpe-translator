@@ -26,6 +26,10 @@ docx 안의 표(table) 내용이 통째로 누락되는 문제가 있었다.
 - partition: (문단) span 으로 자를 때 메모 표시·그림 같은 글자 아닌 요소도
              위치에 따라 나눌지(True, 글자수 분권) / 전부 남길지(False, 구분자 제거).
 - row_idx  : (표) 원본 표에서 이 블록이 가진 행 번호들. None 이면 표 전체.
+- memo_before / memo_after (2026-12-15)
+           : 결과에서 빠진 구분자 줄(원본 src 번호)의 메모를 이 블록 앞/뒤에 옮겨 단다.
+             (구분자 줄을 결과에 안 넣거나, 마커만 있는 줄을 지울 때 메모가 같이
+             사라지지 않게. 앞 구분자 → 다음 화 첫 블록 앞, 뒤 구분자 → 그 화 마지막 블록 뒤)
 이 값들은 비교(==)에 쓰지 않는다.
 """
 
@@ -78,6 +82,8 @@ class ParagraphBlock(Block):
     src: Optional[int] = field(default=None, compare=False)
     span: Optional[Tuple[int, int]] = field(default=None, compare=False)
     partition: bool = field(default=True, compare=False)
+    memo_before: List[int] = field(default_factory=list, compare=False)
+    memo_after: List[int] = field(default_factory=list, compare=False)
 
     def count_text(self) -> str:
         return self.text
@@ -108,6 +114,8 @@ class TableBlock(Block):
     text: str = ""
     src: Optional[int] = field(default=None, compare=False)
     row_idx: Optional[List[int]] = field(default=None, compare=False)
+    memo_before: List[int] = field(default_factory=list, compare=False)
+    memo_after: List[int] = field(default_factory=list, compare=False)
 
     def count_text(self) -> str:
         """모든 셀 텍스트를 이어 붙여 분량 계산에 사용한다(탭/개행 구분)."""
